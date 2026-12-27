@@ -20,9 +20,13 @@ import {
   IMAGE_CATALOG,
   catalogToModelOptions,
   curatedRowLabelFor,
+  isSmallSharedGpu,
 } from "@/features/model-picker/components/model-selector/model-catalog";
 import { loadPickerGgufVariants } from "@/features/model-picker/components/model-selector/gguf-discovery";
-import { useDenseQuantSchemes, useHostClass } from "@/hooks/use-host-class";
+import { useGpuInfo } from "@/hooks/use-gpu-info";
+import { useDenseQuantSchemes, useHostClass, useSlowMediaRows } from "@/hooks/use-host-class";
+import { useMediaLoadCards } from "@/hooks/use-media-load-cards";
+import { cardForRow, gpuOnCard } from "@/lib/media-load-cards";
 import {
   ChevronLeftStandardIcon,
   ChevronRightStandardIcon,
@@ -44,6 +48,7 @@ import {
   deviceModelChoices,
   imageModelChoices,
   imageQuantRows,
+  namesModel,
   splitDownloaded,
 } from "./create-image-mode";
 import { subscribeModelEjected } from "@/lib/model-lifecycle-events";
@@ -283,8 +288,12 @@ function quantPick(
 }
 
 export function CreateImageModelPicker({ onClose }: { onClose: () => void }) {
-  const host = useHostClass();
-  const denseQuantSchemes = useDenseQuantSchemes();
+  // Labels only, no sizes, so `open` stays false: it asks just where the cards run different formats.
+  const card = cardForRow(useMediaLoadCards("image", { open: false, catalog: IMAGE_CATALOG }).answer);
+  const host = useHostClass(card);
+  const smallSharedGpu = isSmallSharedGpu(gpuOnCard(useGpuInfo(), card));
+  const denseQuantSchemes = useDenseQuantSchemes(card);
+  const slowRows = useSlowMediaRows(card);
   const navigate = useNavigate();
   const [downloaded, setDownloaded] = useState<ReadonlySet<string>>(
     () => new Set(),
@@ -306,18 +315,21 @@ export function CreateImageModelPicker({ onClose }: { onClose: () => void }) {
     );
     return [
       ...deviceModelChoices(deviceModels, IMAGE_CATALOG),
-      ...imageModelChoices(IMAGE_CATALOG, offerable, (id) =>
-        curatedRowLabelFor(id, IMAGE_CATALOG, host, denseQuantSchemes),
+      ...imageModelChoices(
+        IMAGE_CATALOG,
+        offerable,
+        (id) => curatedRowLabelFor(id, IMAGE_CATALOG, host, denseQuantSchemes, slowRows),
+        host,
+        smallSharedGpu,
       ),
     ];
-  }, [host, denseQuantSchemes, deviceModels]);
-  const isLoaded = (c: ImageModelChoice) =>
-    loaded !== null &&
-    (c.localLoaded ?? loaded.repoId.toLowerCase() === c.repoId.toLowerCase());
+  }, [host, smallSharedGpu, denseQuantSchemes, slowRows, deviceModels]);
+  const isLoaded = (c: ImageModelChoice) => loaded !== null && (c.localLoaded ?? namesModel(c, loaded));
   const loadedChoice = choices.find(isLoaded) ?? null;
   const { onDevice, recommended } = splitDownloaded(
     choices.filter((c) => !isLoaded(c)),
     downloaded,
+    deviceModels,
   );
 
   useEffect(() => {
@@ -357,13 +369,12 @@ export function CreateImageModelPicker({ onClose }: { onClose: () => void }) {
   }, []);
 
   const onPick = (pick: CreateImagePick) => {
-    const local = choices.find(
-      (c) => c.localLoaded !== undefined && c.repoId === pick.repoId && c.filename === pick.filename,
-    );
+    const rows = choices.filter((c) => c.repoId === pick.repoId);
+    const local = rows.find((c) => c.localLoaded !== undefined && c.filename === pick.filename);
     const same =
       loaded !== null &&
       (local?.localLoaded ??
-        (loaded.repoId.toLowerCase() === pick.repoId.toLowerCase() &&
+        (rows.some((c) => namesModel(c, loaded)) &&
           (!pick.filename || !loaded.filename || loaded.filename === pick.filename)));
     if (same) {
       useCreateImageConfirmStore.setState({ latest: pick });

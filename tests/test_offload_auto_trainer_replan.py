@@ -1,9 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright 2026-present the Unsloth AI Inc. team. All rights reserved.
 
-"""offload_layers = "auto" re-planned at Trainer init for the real batch size; helpers extracted
-from _utils.py with ast, so no GPU or model is needed."""
-
 import ast, inspect, os, re, types, weakref
 
 import numpy as np
@@ -11,6 +8,7 @@ import numpy as np
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 UTILS = os.path.join(HERE, "unsloth", "models", "_utils.py")
 NAMES = (
+    "_kept_decoded_bytes",
     "_training_reserve_bytes",
     "_outgrows_load_plan",
     "_drop_layer_int8",
@@ -67,8 +65,7 @@ def _load(
     host_budget = None,
     disk_tier = False,
 ):
-    """`free`: bytes the card has; the fake reserve is `per_row` per batch row and every swapped
-    layer frees 1 GiB, so the planner picks ceil((reserve - free) / 1 GiB) layers."""
+    """The planner swaps ceil((reserve - free) / 1 GiB) layers; each frees 1 GiB."""
     mod = ast.parse(SRC)
     nodes = {
         n.name: n
@@ -173,6 +170,8 @@ def _load(
             layers, n, depth, placement
         ),
         "training_step_bytes": None,
+        "decoded_layer_bytes": None,
+        "plan_margin": lambda device = None: 0,
         "_STEP_SURELY_TAKES": 0.85,
         "_MEDIA_COLUMN": re.compile("image|pixel|video|audio|input_features"),
         "np": np,
